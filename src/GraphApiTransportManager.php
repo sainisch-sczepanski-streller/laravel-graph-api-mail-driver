@@ -70,7 +70,7 @@ class GraphApiTransportManager extends AbstractTransport{
         }
         catch(RequestException $ex){
 
-            Log::error('Graph Api responded with error', [$ex]);
+            Log::error('Graph Api responded with error', [$ex->response->object()]);
 
             throw new SendingFailedException('Graph Api responded with error, see log files for details');
         }
