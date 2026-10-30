@@ -66,11 +66,15 @@ class GraphApiTransportManager extends AbstractTransport{
             $response = Http::withToken(AccessTokenManager::getInstance()->getAccessToken())
                             ->withBody($this->generateBody($email))
                             ->post('https://graph.microsoft.com/v1.0/users/' . $this->getSenderAddress($message) . '/sendMail')
-                            ->throwUnlessStatus(200);
+                            ->throw();
         }
         catch(RequestException $ex){
 
-            Log::error('Graph Api responded with error', [$ex->response->object()]);
+            Log::error('Graph Api responded with error', [
+                'status'     => $ex->response->status(),
+                'request-id' => $ex->response->header('request-id'),
+                'body'       => $ex->response->body(),
+            ]);
 
             throw new SendingFailedException('Graph Api responded with error, see log files for details');
         }

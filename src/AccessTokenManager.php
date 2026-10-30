@@ -3,7 +3,6 @@
 namespace LaravelGraphApiMailDriver;
 
 use Illuminate\Http\Client\RequestException;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 
@@ -40,7 +39,7 @@ class AccessTokenManager{
 
                                 ]);
 
-            $response->throwUnlessStatus(200)->throwIf(fn(Response $response) => (bool) (json_decode($response->body())->access_token));
+            $response->throwUnlessStatus(200);
 
             $this->access_token = json_decode($response->body())->access_token;
             $this->expires_on = Carbon::createFromTimestamp(json_decode($response->body())->expires_on);
