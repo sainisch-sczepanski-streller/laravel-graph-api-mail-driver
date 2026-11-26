@@ -3,6 +3,7 @@
 namespace LaravelGraphApiMailDriver;
 
 use Exception;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -17,6 +18,8 @@ use Symfony\Component\Mime\Message;
 use Symfony\Component\Mime\MessageConverter;
 
 class GraphApiTransportManager extends AbstractTransport{
+
+    private const DEFAULT_TIMEOUT_SECONDS = 30;
 
     /**
      * @throws ConfigException
@@ -39,6 +42,7 @@ class GraphApiTransportManager extends AbstractTransport{
            'client_secret' => 'required',
            'tenant_id' => 'required',
            'saveToSentItems' => 'required|boolean',
+           'timeout' => 'nullable|integer|min:1',
         ]);
 
         if($validator->fails()){
@@ -62,13 +66,25 @@ class GraphApiTransportManager extends AbstractTransport{
             throw new Exception('Wrong Mail Class');
         }
 
+        $tokenManager = AccessTokenManager::getInstance();
+        $timeout = $this->timeout();
+
+        // Throws TokenRequestFailedException (a SendingFailedException) on its own.
+        $accessToken = $tokenManager->getAccessToken($timeout);
+
         try{
-            $response = Http::withToken(AccessTokenManager::getInstance()->getAccessToken())
-                            ->withBody($this->generateBody($email))
-                            ->post('https://graph.microsoft.com/v1.0/users/' . $this->getSenderAddress($message) . '/sendMail')
-                            ->throw();
+            Http::withToken($accessToken)
+                ->timeout($timeout)
+                ->withBody($this->generateBody($email), 'application/json')
+                ->post('https://graph.microsoft.com/v1.0/users/' . $this->getSenderAddress($message) . '/sendMail')
+                ->throw();
         }
         catch(RequestException $ex){
+
+            if($ex->response->status() === 401){
+                // Token was rejected: drop it, so the next attempt of the application fetches a new one.
+                $tokenManager->forgetToken();
+            }
 
             Log::error('Graph Api responded with error', [
                 'status'     => $ex->response->status(),
@@ -76,8 +92,27 @@ class GraphApiTransportManager extends AbstractTransport{
                 'body'       => $ex->response->body(),
             ]);
 
-            throw new SendingFailedException('Graph Api responded with error, see log files for details');
+            throw SendingFailedException::fromGraphResponse('Graph Api responded with error', $ex->response, $ex);
         }
+        catch(ConnectionException $ex){
+
+            Log::error('Graph Api could not be reached', [
+                'message' => $ex->getMessage(),
+            ]);
+
+            throw new SendingFailedException('Graph Api could not be reached: ' . $ex->getMessage(), previous: $ex);
+        }
+    }
+
+    /**
+     * HTTP timeout in seconds for requests to Microsoft, configurable via
+     * mail.mailers.microsoft-graph-api.timeout (default 30).
+     */
+    private function timeout(): int{
+
+        $timeout = config('mail.mailers.microsoft-graph-api.timeout');
+
+        return is_numeric($timeout) && $timeout > 0 ? (int) $timeout : self::DEFAULT_TIMEOUT_SECONDS;
     }
 
     private function generateBody(Email $email): string{
